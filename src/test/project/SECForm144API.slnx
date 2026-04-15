@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="SECForm144API.Tests/SECForm144API.Tests.csproj" />
+  <Project Path="SECForm144API/SECForm144API.csproj" />
+</Solution>
