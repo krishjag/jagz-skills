@@ -4,7 +4,8 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHttpClient<IEdgarService, EdgarService>(client =>
 {
-    client.DefaultRequestHeaders.UserAgent.ParseAdd(
+    client.DefaultRequestHeaders.TryAddWithoutValidation(
+        "User-Agent",
         builder.Configuration["Edgar:UserAgent"] ?? "SECForm144API/1.0 contact@example.com");
 });
 

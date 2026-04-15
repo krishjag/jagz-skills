@@ -37,10 +37,19 @@ public sealed class EdgarService : IEdgarService
 
             var accession       = recent.AccessionNumber[i];
             var accessionNoDash = accession.Replace("-", "");
-            var docUrl          = $"https://www.sec.gov/Archives/edgar/data/{rawCik}/{accessionNoDash}/{recent.PrimaryDocument[i]}";
 
-            var xml    = await _httpClient.GetStringAsync(docUrl, cancellationToken);
-            var fields = ParseXmlToFields(xml);
+            // EDGAR Form 144 submissions list primaryDocument as "xsl144X01/primary_doc.xml",
+            // which is an XSLT-rendered HTML view. The raw XML is "primary_doc.xml" at the package root.
+            var docName = recent.PrimaryDocument[i].Replace("xsl144X01/", "");
+            var docUrl  = $"https://www.sec.gov/Archives/edgar/data/{rawCik}/{accessionNoDash}/{docName}";
+
+            var xml = await _httpClient.GetStringAsync(docUrl, cancellationToken);
+
+            // Some newer Form 144 filings are submitted as HTML rather than XML.
+            // ACCEPTED_LIMITATION: HTML documents are skipped; only valid XML is flattened.
+            Dictionary<string, string>? fields;
+            try   { fields = ParseXmlToFields(xml); }
+            catch (System.Xml.XmlException) { continue; }
 
             results.Add(new FilingResult(accession, recent.FilingDate[i], fields));
         }
