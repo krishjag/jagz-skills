@@ -1,0 +1,10 @@
+{
+  "name": "md-link-checker",
+  "version": "1.0.0",
+  "description": "Check all hyperlinks in markdown files",
+  "type": "module",
+  "bin": { "md-link-checker": "./src/cli.js" },
+  "scripts": {
+    "test": "node --test src/*.test.js"
+  }
+}
