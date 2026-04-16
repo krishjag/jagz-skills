@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { request } from 'node:https';
-import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { request as httpRequest  } from 'node:http';
 import { findMarkdownFiles } from './crawler.js';
 import { extractLinks } from './extractor.js';
 import { checkLinks } from './checker.js';
 import { buildReport } from './reporter.js';
 
 function headFetch(url) {
+  const send = new URL(url).protocol === 'https:' ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
-    const mod = url.startsWith('https') ? request : httpRequest;
-    const req = mod(url, { method: 'HEAD', timeout: 10000 }, (res) => {
+    const req = send(url, { method: 'HEAD', timeout: 10000 }, (res) => {
       res.resume();
       resolve({ status: res.statusCode });
     });
