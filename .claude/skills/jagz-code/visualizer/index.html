@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>jagz:code — live state machine</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0f1117;
+    color: #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ── top bar ─────────────────────────────────────────────── */
+  #topbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 18px;
+    background: #1a1d2e;
+    border-bottom: 1px solid #2d3148;
+    font-size: 13px;
+  }
+  #topbar h1 { font-size: 14px; font-weight: 600; color: #a78bfa; letter-spacing: .5px; }
+  #status-badge {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #252840;
+    border: 1px solid #3d4170;
+    border-radius: 6px;
+    padding: 4px 12px;
+    font-size: 12px;
+    min-width: 260px;
+  }
+  #status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #4b5563;
+    flex-shrink: 0;
+    transition: background .3s;
+  }
+  #status-dot.active { background: #f59e0b; box-shadow: 0 0 6px #f59e0b; }
+  #status-label { color: #94a3b8; }
+  #status-label span { color: #f1f5f9; font-weight: 500; }
+
+  #legend {
+    display: flex;
+    gap: 14px;
+    margin-left: auto;
+    font-size: 11px;
+    color: #64748b;
+  }
+  .leg { display: flex; align-items: center; gap: 5px; }
+  .leg-dot { width: 10px; height: 10px; border-radius: 3px; }
+
+  /* ── main area ───────────────────────────────────────────── */
+  #main { flex: 1 1 auto; display: flex; overflow: hidden; }
+
+  #graph-container { flex: 1 1 auto; overflow: hidden; position: relative; }
+  #graph-container svg { width: 100%; height: 100%; display: block; }
+
+  /* ── detail panel ────────────────────────────────────────── */
+  #panel {
+    flex: 0 0 280px;
+    background: #1a1d2e;
+    border-left: 1px solid #2d3148;
+    padding: 16px;
+    overflow-y: auto;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #panel h2 { font-size: 13px; font-weight: 600; color: #a78bfa; }
+  #panel-state { font-weight: 600; color: #f1f5f9; font-size: 13px; word-break: break-all; }
+  #panel-desc { color: #94a3b8; line-height: 1.5; }
+  #panel-checklist { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  #panel-checklist li {
+    background: #252840;
+    border-radius: 4px;
+    padding: 6px 8px;
+    color: #cbd5e1;
+    line-height: 1.4;
+    border-left: 3px solid #3d4170;
+  }
+  #panel-transitions { display: flex; flex-direction: column; gap: 5px; }
+  .trans-item {
+    background: #252840;
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .trans-goto { color: #60a5fa; font-weight: 500; }
+  .trans-req { color: #f59e0b; font-size: 10px; }
+  #panel-empty { color: #4b5563; font-style: italic; }
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <h1>jagz:code</h1>
+  <div id="status-badge">
+    <div id="status-dot"></div>
+    <div id="status-label">waiting — <span id="status-text">no active state</span></div>
+  </div>
+  <div id="legend">
+    <div class="leg"><div class="leg-dot" style="background:#4a90d9"></div>state</div>
+    <div class="leg"><div class="leg-dot" style="background:#e74c3c"></div>error</div>
+    <div class="leg"><div class="leg-dot" style="background:#27ae60"></div>terminal</div>
+    <div class="leg"><div class="leg-dot" style="background:#f39c12"></div>escalation</div>
+    <div class="leg"><div class="leg-dot" style="background:#f1c40f"></div>current</div>
+  </div>
+</div>
+
+<div id="main">
+  <div id="graph-container"></div>
+  <div id="panel">
+    <h2>State details</h2>
+    <div id="panel-empty">Click a node to inspect it.</div>
+    <div id="panel-content" style="display:none; gap:10px; flex-direction:column;">
+      <div id="panel-state"></div>
+      <div id="panel-desc"></div>
+      <div>
+        <div style="color:#64748b;font-size:11px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">Checklist</div>
+        <ul id="panel-checklist"></ul>
+      </div>
+      <div>
+        <div style="color:#64748b;font-size:11px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">Transitions</div>
+        <div id="panel-transitions"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/d3@7/dist/d3.min.js"></script>
+<script src="https://unpkg.com/dagre@0/dist/dagre.min.js"></script>
+<script>
+(async () => {
+  const NODE_W = 160;
+  const NODE_H = 44;
+  const PAD    = 40;
+
+  // ── palette ──────────────────────────────────────────────────
+  const COLOR = {
+    normal:    { fill: '#1e3a5f', stroke: '#4a90d9' },
+    error:     { fill: '#4a1010', stroke: '#e74c3c' },
+    terminal:  { fill: '#0d3320', stroke: '#27ae60' },
+    escalation:{ fill: '#4a2800', stroke: '#f39c12' },
+    current:   { fill: '#5a4800', stroke: '#f1c40f' },
+  };
+
+  function nodeColor(id) {
+    if (id.startsWith('ERROR_'))               return 'error';
+    if (id === 'done' || id === 'finish_branch') return 'terminal';
+    if (id === 'needs_human_input')             return 'escalation';
+    return 'normal';
+  }
+
+  // ── load machine ─────────────────────────────────────────────
+  const machine = await fetch('/machine').then(r => r.json());
+  const states  = machine.states;
+
+  // ── dagre layout ─────────────────────────────────────────────
+  const g = new dagre.graphlib.Graph({ multigraph: true });
+  g.setGraph({ rankdir: 'TB', nodesep: 55, ranksep: 75, marginx: PAD, marginy: PAD });
+  g.setDefaultEdgeLabel(() => ({}));
+
+  for (const id of Object.keys(states)) {
+    g.setNode(id, { width: NODE_W, height: NODE_H });
+  }
+
+  const edgeDefs = [];
+  for (const [from, s] of Object.entries(states)) {
+    if (!Array.isArray(s.transitions)) continue;
+    s.transitions.forEach((t, i) => {
+      if (!t.goto) return;
+      const eid = `${from}__${t.goto}__${i}`;
+      g.setEdge(from, t.goto, { id: eid, when: t.when, requires: t.requires || null }, eid);
+      edgeDefs.push({ id: eid, from, to: t.goto, when: t.when, gated: !!t.requires, req: t.requires || null });
+    });
+  }
+
+  dagre.layout(g);
+
+  const gw = g.graph().width  + PAD * 2;
+  const gh = g.graph().height + PAD * 2;
+
+  // ── SVG setup ────────────────────────────────────────────────
+  const container = document.getElementById('graph-container');
+  const W = container.clientWidth  || 900;
+  const H = container.clientHeight || 600;
+
+  const svg = d3.select('#graph-container').append('svg')
+    .attr('width', W).attr('height', H);
+
+  // defs: markers + glow
+  const defs = svg.append('defs');
+
+  function addMarker(id, color) {
+    defs.append('marker')
+      .attr('id', id)
+      .attr('viewBox', '0 0 10 10').attr('refX', 9).attr('refY', 5)
+      .attr('markerWidth', 6).attr('markerHeight', 6)
+      .attr('orient', 'auto')
+      .append('path').attr('d', 'M0,0 L10,5 L0,10 Z').attr('fill', color);
+  }
+
+  addMarker('arr',        '#4b5563');
+  addMarker('arr-gated',  '#3b82f6');
+  addMarker('arr-active', '#f59e0b');
+
+  const glow = defs.append('filter').attr('id', 'glow');
+  glow.append('feGaussianBlur').attr('stdDeviation', 3).attr('result', 'coloredBlur');
+  const merge = glow.append('feMerge');
+  merge.append('feMergeNode').attr('in', 'coloredBlur');
+  merge.append('feMergeNode').attr('in', 'SourceGraphic');
+
+  // zoom layer
+  const zoom = d3.zoom().scaleExtent([0.1, 4])
+    .on('zoom', e => root.attr('transform', e.transform));
+  svg.call(zoom);
+
+  const root = svg.append('g');
+
+  // fit initial view
+  const initScale = Math.min(W / gw, H / gh, 1);
+  const initTx = (W - gw * initScale) / 2;
+  const initTy = (H - gh * initScale) / 2;
+  svg.call(zoom.transform, d3.zoomIdentity.translate(initTx, initTy).scale(initScale));
+
+  // ── draw edges ───────────────────────────────────────────────
+  const edgeGroup = root.append('g').attr('class', 'edges');
+
+  const edgePaths = {};
+
+  for (const ed of edgeDefs) {
+    const dagreEdge = g.edge({ v: ed.from, w: ed.to, name: ed.id });
+    if (!dagreEdge) continue;
+
+    const pts   = dagreEdge.points;
+    const line  = d3.line().x(p => p.x).y(p => p.y).curve(d3.curveCatmullRom.alpha(0.5));
+    const color = ed.gated ? '#3b82f6' : '#4b5563';
+    const dash  = ed.gated ? '6 3' : null;
+
+    const path = edgeGroup.append('path')
+      .datum(pts)
+      .attr('d', line)
+      .attr('fill', 'none')
+      .attr('stroke', color)
+      .attr('stroke-width', 1.5)
+      .attr('stroke-dasharray', dash)
+      .attr('marker-end', `url(#${ed.gated ? 'arr-gated' : 'arr'})`);
+
+    // edge label
+    const mid = pts[Math.floor(pts.length / 2)];
+    edgeGroup.append('text')
+      .attr('x', mid.x).attr('y', mid.y - 4)
+      .attr('text-anchor', 'middle')
+      .attr('font-size', '8px')
+      .attr('fill', ed.gated ? '#60a5fa' : '#64748b')
+      .attr('paint-order', 'stroke')
+      .attr('stroke', '#0f1117')
+      .attr('stroke-width', 3)
+      .text(ed.when.replace(/_/g, ' '));
+
+    edgePaths[ed.id] = { path, color, dash, pts, line };
+  }
+
+  // ── draw nodes ───────────────────────────────────────────────
+  const nodeGroup = root.append('g').attr('class', 'nodes');
+  const nodeEls   = {};
+
+  for (const [id, s] of Object.entries(states)) {
+    const n     = g.node(id);
+    const type  = nodeColor(id);
+    const col   = COLOR[type];
+
+    const g2 = nodeGroup.append('g')
+      .attr('class', 'node')
+      .attr('data-id', id)
+      .attr('transform', `translate(${n.x - NODE_W / 2}, ${n.y - NODE_H / 2})`)
+      .style('cursor', 'pointer')
+      .on('click', () => showPanel(id, s));
+
+    const rect = g2.append('rect')
+      .attr('width', NODE_W).attr('height', NODE_H)
+      .attr('rx', 7).attr('ry', 7)
+      .attr('fill', col.fill)
+      .attr('stroke', col.stroke)
+      .attr('stroke-width', 1.5);
+
+    // split label into two lines if needed
+    const label = id.replace(/_/g, ' ');
+    const words  = label.split(' ');
+    const half   = Math.ceil(words.length / 2);
+    const line1  = words.slice(0, half).join(' ');
+    const line2  = words.slice(half).join(' ');
+
+    if (line2) {
+      g2.append('text')
+        .attr('x', NODE_W / 2).attr('y', NODE_H / 2 - 7)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
+        .attr('font-size', '9px').attr('fill', '#e2e8f0')
+        .text(line1);
+      g2.append('text')
+        .attr('x', NODE_W / 2).attr('y', NODE_H / 2 + 7)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
+        .attr('font-size', '9px').attr('fill', '#e2e8f0')
+        .text(line2);
+    } else {
+      g2.append('text')
+        .attr('x', NODE_W / 2).attr('y', NODE_H / 2)
+        .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
+        .attr('font-size', '9px').attr('fill', '#e2e8f0')
+        .text(label);
+    }
+
+    nodeEls[id] = { g: g2, rect, type, col, n };
+  }
+
+  // ── detail panel ─────────────────────────────────────────────
+  const panelEmpty   = document.getElementById('panel-empty');
+  const panelContent = document.getElementById('panel-content');
+
+  function showPanel(id, s) {
+    panelEmpty.style.display   = 'none';
+    panelContent.style.display = 'flex';
+
+    document.getElementById('panel-state').textContent = id;
+    document.getElementById('panel-desc').textContent  = s.description || '';
+
+    const cl = document.getElementById('panel-checklist');
+    cl.innerHTML = '';
+    (s.checklist || []).forEach(item => {
+      const li = document.createElement('li');
+      li.textContent = item;
+      cl.appendChild(li);
+    });
+
+    const tr = document.getElementById('panel-transitions');
+    tr.innerHTML = '';
+    (s.transitions || []).forEach(t => {
+      const div = document.createElement('div');
+      div.className = 'trans-item';
+      div.innerHTML = `<span style="color:#94a3b8">${t.when.replace(/_/g,' ')}</span> → <span class="trans-goto">${t.goto || '(end)'}</span>${t.requires ? `<br><span class="trans-req">requires: ${t.requires}</span>` : ''}`;
+      tr.appendChild(div);
+    });
+  }
+
+  svg.on('click', e => {
+    if (e.target === svg.node()) {
+      panelEmpty.style.display   = 'block';
+      panelContent.style.display = 'none';
+    }
+  });
+
+  // ── SSE — live state highlighting ────────────────────────────
+  const dot  = document.getElementById('status-dot');
+  const text = document.getElementById('status-text');
+  let prevId = null;
+
+  function animateEdges(fromId) {
+    for (const ed of edgeDefs) {
+      if (ed.from !== fromId) continue;
+      const ep = edgePaths[ed.id];
+      if (!ep) continue;
+
+      const len = ep.path.node().getTotalLength();
+      ep.path
+        .attr('stroke-dasharray', `${len} ${len}`)
+        .attr('stroke-dashoffset', len)
+        .attr('stroke', '#f59e0b')
+        .attr('marker-end', 'url(#arr-active)')
+        .transition().duration(550).ease(d3.easeLinear)
+        .attr('stroke-dashoffset', 0)
+        .on('end', function() {
+          d3.select(this)
+            .attr('stroke', ep.color)
+            .attr('stroke-dasharray', ep.dash)
+            .attr('marker-end', `url(#${ed.gated ? 'arr-gated' : 'arr'})`);
+        });
+    }
+  }
+
+  function applyState({ state, description }) {
+    // reset previous node
+    if (prevId && nodeEls[prevId]) {
+      const prev = nodeEls[prevId];
+      prev.rect.attr('fill', prev.col.fill).attr('stroke', prev.col.stroke)
+        .attr('stroke-width', 1.5).attr('filter', null);
+    }
+
+    prevId = state;
+
+    if (state && nodeEls[state]) {
+      const el = nodeEls[state];
+
+      // highlight node
+      el.rect
+        .attr('fill',   COLOR.current.fill)
+        .attr('stroke', COLOR.current.stroke)
+        .attr('stroke-width', 2.5)
+        .attr('filter', 'url(#glow)');
+
+      dot.classList.add('active');
+      text.textContent = state.replace(/_/g, ' ');
+
+      // animate outgoing edges
+      animateEdges(state);
+
+      // pan to node
+      const n = el.n;
+      const t = d3.zoomTransform(svg.node());
+      svg.transition().duration(450).call(
+        zoom.transform,
+        d3.zoomIdentity
+          .translate(W / 2 - n.x * t.k, H / 2 - n.y * t.k)
+          .scale(t.k)
+      );
+
+      // open detail panel
+      showPanel(state, states[state]);
+    } else {
+      dot.classList.remove('active');
+      text.textContent = 'no active state';
+    }
+  }
+
+  const es = new EventSource('/events');
+  es.onmessage = e => applyState(JSON.parse(e.data));
+  es.onerror   = () => { dot.classList.remove('active'); text.textContent = 'disconnected — retrying'; };
+
+})();
+</script>
+</body>
+</html>

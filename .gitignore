@@ -1,0 +1,5 @@
+docs/
+src/test/
+.claude/settings.local.json
+.claude/current_state.json
+.claude/skills/jagz-code/visualizer/.server.pid
