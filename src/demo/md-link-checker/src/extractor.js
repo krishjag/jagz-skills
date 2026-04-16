@@ -1,3 +1,4 @@
+// ACCEPTED_LIMITATION: links inside fenced code blocks are extracted and checked.
 const LINK_RE = /\[(?:[^\]]*)\]\((https?:\/\/[^)]+)\)/g;
 
 export function extractLinks(text) {
