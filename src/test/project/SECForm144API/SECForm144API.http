@@ -1,6 +1,0 @@
-@SECForm144API_HostAddress = http://localhost:5128
-
-GET {{SECForm144API_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###
